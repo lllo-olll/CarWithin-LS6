@@ -1,0 +1,52 @@
+name: CarWithin CarLink baseline
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/ios.yml']
+permissions:
+  contents: read
+jobs:
+  ipa:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: xmz28/CarWithin
+          ref: 5790f89c7afc321348d4b8f7f4501937c47c9b1f
+          persist-credentials: false
+      - name: Build both CarLink libraries
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          rustup target add aarch64-apple-ios
+          bash Tools/build_carlink_direct.sh
+          bash Tools/build_carlink_vehicle.sh
+          python3 Tools/generate_project.py
+      - name: Compile unsigned app
+        run: |
+          set -euo pipefail
+          args=(-project TDSCarKit.xcodeproj -scheme TDSCarKit -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$PWD/build/ios" CODE_SIGNING_ALLOWED=NO)
+          xcodebuild "${args[@]}" -showBuildSettings > settings.txt
+          grep 'SWIFT_ACTIVE_COMPILATION_CONDITIONS =' settings.txt | grep -w CARLINK_DIRECT | grep -w CARLINK_VEHICLE
+          xcodebuild "${args[@]}" build
+      - name: Package IPA
+        run: |
+          set -euo pipefail
+          app=build/ios/Build/Products/Release-iphoneos/TDSCarKit.app
+          lipo "$app/TDSCarKit" -verify_arch arm64
+          mkdir -p build/package/Payload
+          ditto "$app" build/package/Payload/TDSCarKit.app
+          cd build/package
+          zip -qry ../CarWithin-1.3.0-CarLink-unsigned.ipa Payload
+          cd ..
+          unzip -tq CarWithin-1.3.0-CarLink-unsigned.ipa
+          shasum -a 256 *.ipa > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: CarWithin-CarLink-unsigned
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            build/*.ipa
+            build/SHA256SUMS
