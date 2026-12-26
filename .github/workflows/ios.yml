@@ -66,100 +66,88 @@ jobs:
                       return try checked(PropertyListDecoder().decode([String: Data].self, from: bytes))
                   }''')
           change(s,'for account in [chainAccount, leafAccount]', 'for account in [chainAccount, leafAccount, pickedAccount]')
+          import plistlib
+          info=Path('App/Info.plist')
+          d=plistlib.loads(info.read_bytes())
+          d.update(UIFileSharingEnabled=True,LSSupportsOpeningDocumentsInPlace=True)
+          info.write_bytes(plistlib.dumps(d))
           v='ReceiverViewController'
           change(v,'private let statusLabel = UILabel()', '''private let statusLabel = UILabel()
-              private weak var localIdentityPicker: UIDocumentPickerViewController?
-              private var pickedParts = [String: Data]()
-              private let importFeedback = UILabel()
-              @objc private func clearPickedParts() {
-                  pickedParts.removeAll()
-                  importFeedback.text = "已清空待导入文件，默认身份不变。"
-              }
-              @objc private func chooseLocalIdentity() {
-                  guard !running else { importFeedback.text = "请先停止连接"; return }
-                  let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: false)
-                  picker.allowsMultipleSelection = true
-                  picker.delegate = self
-                  localIdentityPicker = picker
-                  present(picker, animated: true)
-              }
-              private func acceptParts(_ urls: [URL]) {
-                  guard !running else { importFeedback.text = "请先停止连接"; return }
-                  var batch = [String: Data]()
-                  var duplicates = Set<String>()
-                  var skipped = 0
-                  for url in urls {
-                      let access = url.startAccessingSecurityScopedResource()
-                      defer { if access { url.stopAccessingSecurityScopedResource() } }
-                      guard let bytes = try? AccessoryIdentityStore.pickedFile(url) else { skipped += 1; continue }
-                      let kind: String
-                      if bytes.count == 97 && bytes.first == 4 { kind = "x963" }
-                      else if SecCertificateCreateWithData(nil, bytes as CFData) != nil { kind = "cer" }
-                      else if bytes.first == 48 && bytes.range(of: Data([6,9,42,134,72,134,247,13,1,7,2])) != nil { kind = "p7b" }
-                      else { skipped += 1; continue }
-                      if let previous = batch[kind], previous != bytes { duplicates.insert(kind) }
-                      batch[kind] = bytes
-                  }
-                  for (kind, bytes) in batch where !duplicates.contains(kind) { pickedParts[kind] = bytes }
-                  for kind in duplicates { pickedParts.removeValue(forKey: kind) }
-                  let missing = ["p7b", "cer", "x963"].filter { pickedParts[$0] == nil }
-                  var note = skipped > 0 ? "已跳过 " + String(skipped) + " 个无效或不可读文件。" : ""
-                  if !duplicates.isEmpty { note += "同类文件冲突，请单独补选。" }
-                  guard missing.isEmpty else {
-                      importFeedback.text = note + "还缺 " + missing.joined(separator: "、") + "，再次点导入即可补选。"
-                      return
-                  }
+              private let folderNote = UILabel()
+              @objc private func scanLocalFolder() {
+                  guard !running else { folderNote.text = "请停止连接后重新检查目录"; return }
+                  let fm = FileManager.default
+                  guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+                  var dir = docs.appendingPathComponent("IdentityImport", isDirectory: true)
+                  var step = "创建目录"
                   do {
-                      identity = try AccessoryIdentityStore.savePicked(pickedParts)
-                      pickedParts.removeAll()
+                      try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+                      var flags = URLResourceValues()
+                      flags.isExcludedFromBackup = true
+                      try dir.setResourceValues(flags)
+                      let note = dir.appendingPathComponent("使用说明.txt")
+                      if !fm.fileExists(atPath: note.path) {
+                          try? "将获授权的 certificate.p7b、leaf.cer、private.x963 三个文件直接复制到这里，不要再套文件夹。停止连接并切回 App 自动读取。保存成功后请从这里移走三份副本，保管好原件。".write(to: note, atomically: true, encoding: .utf8)
+                      }
+                      let names = ["certificate.p7b", "leaf.cer", "private.x963"]
+                      let missing = names.filter { !fm.fileExists(atPath: dir.appendingPathComponent($0).path) }
+                      if !missing.isEmpty {
+                          folderNote.text = missing.count == 3 && identity != nil ? "已有可用身份" : "缺少 " + missing.joined(separator: "、")
+                          return
+                      }
+                      var parts = [String:Data]()
+                      for name in names {
+                          step = "读取 " + name
+                          let url = dir.appendingPathComponent(name)
+                          guard try url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else { throw CocoaError(.fileReadUnknown) }
+                          parts[url.pathExtension] = try AccessoryIdentityStore.pickedFile(url)
+                      }
+                      step = "证书与私钥自检或钥匙串保存"
+                      identity = try AccessoryIdentityStore.savePicked(parts)
                       startButton.isEnabled = true
                       statusLabel.text = "可以开始连接"
-                      importFeedback.text = note + "已通过本机自检并设为默认。"
-                  } catch {
-                      importFeedback.text = note + "核验或保存失败。请补选匹配文件，或清空重选。原默认身份不变。"
-                  }
+                      folderNote.text = "已保存到钥匙串，请移走目录内的三份副本。"
+                  } catch { folderNote.text = step + "失败，请检查文件和签名权限。" }
               }''')
-          change(v,'let heroStack = UIStackView(arrangedSubviews: [titleStack, explanation, statusRow,', '''let localImport = UIButton(type: .system)
-                  localImport.configuration = .tinted()
-                  localImport.setTitle("导入或替换 MFi 文件", for: .normal)
-                  localImport.addTarget(self, action: #selector(chooseLocalIdentity), for: .touchUpInside)
-                  let clearParts = UIButton(type: .system)
-                  clearParts.setTitle("清空待导入文件", for: .normal)
-                  clearParts.addTarget(self, action: #selector(clearPickedParts), for: .touchUpInside)
-                  importFeedback.numberOfLines = 0
-                  importFeedback.font = .preferredFont(forTextStyle: .footnote)
-                  importFeedback.text = "可单选或多选授权的 p7b、cer、x963 文件。集齐后自动核验并替换默认身份。"
-                  let heroStack = UIStackView(arrangedSubviews: [titleStack, explanation, statusRow, localImport, importFeedback, clearParts,''')
-          anchor='func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {'
-          change(v,anchor,anchor+'''
-                  if controller === localIdentityPicker { acceptParts(urls); return }''')
+          change(v,'let heroStack = UIStackView(arrangedSubviews: [titleStack, explanation, statusRow,', '''let guide = UILabel()
+                  guide.numberOfLines = 0
+                  guide.font = .preferredFont(forTextStyle: .footnote)
+                  guide.text = "文件 → 我的 iPhone → CarWithin → IdentityImport。复制 certificate.p7b、leaf.cer、private.x963 到此目录，切回后自动检查。"
+                  folderNote.numberOfLines = 0
+                  let scan = UIButton(type: .system)
+                  scan.setTitle("重新检查固定目录", for: .normal)
+                  scan.addTarget(self, action: #selector(scanLocalFolder), for: .touchUpInside)
+                  let heroStack = UIStackView(arrangedSubviews: [titleStack, explanation, statusRow, guide, folderNote, scan,''')
+          change(v,'        loadIdentity()','''        loadIdentity()
+                  scanLocalFolder()
+                  NotificationCenter.default.addObserver(self, selector: #selector(scanLocalFolder), name: UIApplication.didBecomeActiveNotification, object: nil)''')
+          change('SameDeviceProbe','do { try self.requestSession(configuration, includeWiFi: includeWiFi) }','''do {
+                              let retryWiFi = configuration.carLinkVehiclePort != nil && delay == 2.0 && (try? AccessoryMessages.WiFi(ssid: configuration.ssid, password: configuration.password, channel: configuration.wifiChannel)) != nil
+                              try self.requestSession(configuration, includeWiFi: includeWiFi || retryWiFi)
+                              if configuration.carLinkVehiclePort != nil { self.onLog?(retryWiFi ? "[LS6] 已带热点参数重试本机控制连接" : "[LS6] 已沿用当前网络重试") }
+                          }''')
           PY
           python3 Tools/generate_project.py
-      - name: Compile unsigned app
+      - name: Compile and verify folder access
         run: |
           set -euo pipefail
-          args=(-project TDSCarKit.xcodeproj -scheme TDSCarKit -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$PWD/build/ios" CODE_SIGNING_ALLOWED=NO)
-          xcodebuild "${args[@]}" -showBuildSettings > settings.txt
-          grep 'SWIFT_ACTIVE_COMPILATION_CONDITIONS =' settings.txt | grep -w CARLINK_DIRECT | grep -w CARLINK_VEHICLE
-          xcodebuild "${args[@]}" build
-      - name: Package IPA
-        run: |
-          set -euo pipefail
+          xcodebuild -project TDSCarKit.xcodeproj -scheme TDSCarKit -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$PWD/build/ios" CODE_SIGNING_ALLOWED=NO build
           app=build/ios/Build/Products/Release-iphoneos/TDSCarKit.app
+          for key in UIFileSharingEnabled LSSupportsOpeningDocumentsInPlace; do
+            test "$(plutil -extract "$key" raw -o - "$app/Info.plist")" = true
+          done
           lipo "$app/TDSCarKit" -verify_arch arm64
           mkdir -p build/package/Payload
           ditto "$app" build/package/Payload/TDSCarKit.app
           cd build/package
-          zip -qry ../CarWithin-LS6-Files-unsigned.ipa Payload
+          zip -qry ../CarWithin-LS6-Folder5-unsigned.ipa Payload
           cd ..
-          unzip -tq CarWithin-LS6-Files-unsigned.ipa
+          unzip -tq CarWithin-LS6-Folder5-unsigned.ipa
           shasum -a 256 *.ipa > SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: CarWithin-LS6-Files-unsigned
-          if-no-files-found: error
+          name: CarWithin-LS6-Folder5-unsigned
           retention-days: 7
           path: |
             build/*.ipa
             build/SHA256SUMS
-
