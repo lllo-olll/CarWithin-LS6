@@ -1081,6 +1081,297 @@ jobs:
           t=p13.read_text()
           splice('            SettingsSection("LS6 V12 · 连接模式','            SettingsSection("局域网直连','')
           p13.write_text(t.replace('蓝牙搜索并连接车机','AI 测试 · 连接电脑'))
+          from pathlib import Path
+          def swap14(a,b):
+           global t
+           assert t.count(a)==1,a
+           t=t.replace(a,b)
+          def between14(a,b,x):
+           global t
+           i=t.index(a)
+           t=t[:i]+x+t[t.index(b,i):]
+          p=Path('App/CarLinkDiscovery.swift')
+          t=p.read_text()
+          swap14('    var comparisonDelay: Int?', '''    var comparisonDelay: Int?
+              var localBaseline = false
+              private var lastSeen = [UUID:TimeInterval]()
+              private var unavailable = Set<UUID>()
+              var liveCandidates: [CarLinkCandidate] {
+                  let now = ProcessInfo.processInfo.systemUptime
+                  return devices.filter { !unavailable.contains($0.id) && now - (lastSeen[$0.id] ?? -100) < 4 }
+              }''')
+          swap14('        peripherals.removeAll()\n        clearNetworkInformation()\n        scanNumber', '        peripherals.removeAll()\n        lastSeen.removeAll()\n        unavailable.removeAll()\n        clearNetworkInformation()\n        scanNumber')
+          swap14('        peripherals[peripheral.identifier] = peripheral','''        lastSeen[peripheral.identifier] = ProcessInfo.processInfo.systemUptime
+                  if let flag = advertisementData[CBAdvertisementDataIsConnectable] as? NSNumber {
+                      if flag.boolValue { unavailable.remove(peripheral.identifier) }
+                      else { unavailable.insert(peripheral.identifier) }
+                  }
+                  peripherals[peripheral.identifier] = peripheral''')
+          swap14('        canCompareAgain = false\n        ls6SentAt', '''        if localBaseline {
+                      ls6Plan.timeoutSeconds = 20
+                      ls6Plan.subscribeMs = 0
+                  }
+                  canCompareAgain = false
+                  ls6SentAt''')
+          swap14('        sample["phase"] = 4; peripheral.setNotifyValue', '''        sample["phase"] = 4
+                  record("[V14] 已提交通知订阅，距本轮发起 \\(tickMS) ms")
+                  peripheral.setNotifyValue''')
+          swap14('        bleConnectedAt = ProcessInfo.processInfo.systemUptime','''        bleConnectedAt = ProcessInfo.processInfo.systemUptime
+                  record("[V14] BLE 已连接 +\\(tickMS)ms")''')
+          p.write_text(t.replace('LS6 V13','LS6 V14'))
+          p=Path('App/CarLinkSetupViewController.swift')
+          t=p.read_text()
+          swap14('    private func configureRemote() {',r'''    var startOnAppearance = false
+              private var scanningRound = false
+              private var scanID = UUID()
+              private var localRuns = 0
+              private var localHint = "停车后打开车机或平板的 CarLink 等待连接页面。"
+              private var tapTime = 0.0
+              private func milestone(_ text:String) {
+                  guard tapTime > 0 else { return }
+                  let elapsed = Int((ProcessInfo.processInfo.systemUptime-tapTime)*1000)
+                  discovery.recordNetworkStep("[V14] 点击后 +\(elapsed)ms · \(text)")
+              }
+              override func viewDidAppear(_ animated: Bool) {
+                  super.viewDidAppear(animated)
+                  if startOnAppearance {
+                      startOnAppearance = false
+                      beginFreshScan()
+                  }
+              }
+              private func beginFreshScan() {
+                  guard !finished, !scanningRound, !discovery.busy, !joining, network == nil, permit == 0,
+                        bridge == nil || canProceed else { return }
+                  tapTime = ProcessInfo.processInfo.systemUptime
+                  scanningRound = true
+                  canProceed = false
+                  localHint = "正在搜索本轮可连接的 CarLink 设备…"
+                  let token = UUID()
+                  scanID = token
+                  refreshSoon()
+                  waitForBluetooth(token)
+              }
+              private func waitForBluetooth(_ token:UUID) {
+                  guard scanID == token, scanningRound, !finished else { return }
+                  if discovery.bluetoothReady && UIApplication.shared.applicationState == .active {
+                      autoScanStarted = true
+                      discovery.startScan()
+                      milestone("开始全新扫描")
+                      checkFreshScan(token, started:ProcessInfo.processInfo.systemUptime)
+                  } else if ProcessInfo.processInfo.systemUptime-tapTime < 8 {
+                      DispatchQueue.main.asyncAfter(deadline:.now()+0.25) { [weak self] in self?.waitForBluetooth(token) }
+                  } else { endSearch("请允许蓝牙并让应用保持前台，然后重试。") }
+              }
+              private func endSearch(_ hint:String) {
+                  scanID = UUID()
+                  scanningRound = false
+                  discovery.stopScan()
+                  localHint = hint
+                  milestone(hint)
+                  refreshSoon()
+              }
+              private func checkFreshScan(_ token:UUID, started:TimeInterval) {
+                  guard scanID == token, scanningRound, !finished else { return }
+                  let elapsed = ProcessInfo.processInfo.systemUptime-started
+                  let list = discovery.liveCandidates
+                  let expected = remoteVehicle?.id
+                  let eligible = list.filter { expected == nil || $0.id == expected }
+                  if !eligible.isEmpty && elapsed >= 0.85 && UIApplication.shared.applicationState == .active {
+                      if eligible.count == 1 { connectFresh(eligible[0],token:token); return }
+                      guard presentedViewController == nil else { endSearch("请关闭弹窗后重试"); return }
+                      let picker = UIAlertController(title:"附近有多个接收端",message:"选择你要连接的设备",preferredStyle:.alert)
+                      for item in eligible {
+                          picker.addAction(UIAlertAction(title:item.name+" · \(item.rssi) dBm",style:.default) { [weak self] _ in
+                              self?.connectFresh(item,token:token)
+                          })
+                      }
+                      picker.addAction(UIAlertAction(title:"取消",style:.cancel) { [weak self] _ in self?.endSearch("已取消选择") })
+                      present(picker,animated:true)
+                      return
+                  }
+                  if elapsed > 10 || !discovery.bluetoothReady {
+                      endSearch(expected == nil ? "未发现可连接的接收端，请重新打开互联页。" : "原设备未重新广播。若设备已变化，请取消并重新配对。")
+                      return
+                  }
+                  DispatchQueue.main.asyncAfter(deadline:.now()+0.15) { [weak self] in self?.checkFreshScan(token,started:started) }
+              }
+              private func connectFresh(_ candidate:CarLinkCandidate,token:UUID) {
+                  guard scanID == token, scanningRound, !finished else { return }
+                  guard let fresh = discovery.liveCandidates.first(where: { $0.id == candidate.id }),
+                        !discovery.busy, network == nil, discovery.bluetoothReady, UIApplication.shared.applicationState == .active else {
+                      endSearch("设备广播已过期，请重新搜索"); return
+                  }
+                  endSearch("已发现本轮接收端")
+                  if bridge != nil {
+                      guard remoteVehicle?.id == fresh.id else { return }
+                      remoteVehicle = fresh
+                      permit = Int.random(in:1...1000000000)
+                      granted = ProcessInfo.processInfo.systemUptime
+                      return
+                  }
+                  localRuns += 1
+                  autoJoinAttempted = false
+                  discovery.localBaseline = true
+                  discovery.requestKind = 1001
+                  discovery.requestBeforeSubscription = true
+                  discovery.comparisonDelay = 0
+                  discovery.ls6Wait = true
+                  discovery.onAttemptEnded = { [weak self] ok in
+                      guard let self, !self.finished else { return }
+                      if !ok { self.localHint = self.discovery.status }
+                      self.refreshSoon()
+                  }
+                  discovery.requestNetwork(fresh)
+                  if !discovery.busy { localHint = discovery.status }
+              }
+              @objc private func remoteSetup() {
+                  guard !scanningRound, !discovery.busy, !joining, network == nil, bridge == nil, !finished else { return }
+                  discovery.localBaseline = false
+                  discovery.onAttemptEnded = nil
+                  configureRemote()
+              }
+              private func configureRemote() {''')
+          between14('        if bridge != nil {\n            guard canProceed','        guard !finished, !discovery.busy, !joining, network == nil else','        guard bridge == nil else { return }\n')
+          swap14('            bridgeLabel = "正在搜索 · 请打开车机互联页后重试"','            localHint = "正在搜索 · 发现设备后请再点远程调试"')
+          swap14('                    self.canProceed = text ==','                    self.canProceed = !self.scanningRound && text ==')
+          swap14('                    self.remoteCount += 1','''                    guard ProcessInfo.processInfo.systemUptime - self.granted < 15 else {
+                                  self.stopRemote("本轮确认已过期，请重新连接"); return
+                              }
+                              self.remoteCount += 1''')
+          swap14('                self.bridge = link','                self.bridge = link\n                self.localHint = ""')
+          swap14('        title = "AI 连接测试 · V13"','''        title = "无线 CarLink"
+                  overrideUserInterfaceStyle = .dark
+                  tableView.backgroundColor = UIColor(red:0.055,green:0.075,blue:0.098,alpha:1)
+                  tableView.separatorStyle = .none''')
+          swap14('        navigationItem.rightBarButtonItem = UIBarButtonItem(title: "导出日志", style: .plain, target: self, action: #selector(exportLog))','''        navigationItem.rightBarButtonItems = [
+                      UIBarButtonItem(image:UIImage(systemName:"square.and.arrow.up"),style:.plain,target:self,action:#selector(exportLog)),
+                      UIBarButtonItem(title:"远程调试",style:.plain,target:self,action:#selector(remoteSetup))
+                  ]''')
+          swap14('!self.autoScanStarted, !self.discovery.busy','!self.autoScanStarted, !self.startOnAppearance, !self.scanningRound, !self.discovery.busy')
+          swap14('    @objc private func enteredBackground() {','''    @objc private func enteredBackground() {
+                  if scanningRound { endSearch("已暂停，请回到前台重新确认") }''')
+          swap14('        bridgeLabel = info','        bridgeLabel = info\n        localHint = info\n        if scanningRound { endSearch(info) }')
+          swap14('            self.network = parameters','            self.network = parameters\n            self.milestone("已收到蓝牙网络参数")')
+          swap14('                self.join(parameters)','                self.joinIfNeeded(parameters)')
+          swap14('    private func join(_ network: CarLinkNetworkBootstrap) {',r'''    private func joinIfNeeded(_ network: CarLinkNetworkBootstrap) {
+                  let token = UUID()
+                  attempt = token
+                  joining = true
+                  message = "正在核对当前 Wi-Fi…"
+                  refreshSoon()
+                  let resolve: (Bool) -> Void = { [weak self] matches in
+                      guard let self, self.attempt == token, self.network != nil, !self.finished else { return }
+                      self.attempt = UUID()
+                      if matches {
+                          self.milestone("已在目标 Wi-Fi，核对网关")
+                          self.readNetwork(network,token:self.attempt)
+                      } else {
+                          self.joining = false
+                          self.join(network)
+                      }
+                  }
+                  NEHotspotNetwork.fetchCurrent { current in
+                      let matches = current?.ssid == network.ssid
+                      DispatchQueue.main.async { resolve(matches) }
+                  }
+                  DispatchQueue.main.asyncAfter(deadline:.now()+0.9) { resolve(false) }
+              }
+              private func join(_ network: CarLinkNetworkBootstrap) {''')
+          swap14('                self.dismiss(animated: true) { completion?(result) }','                self.milestone("网关稳定，交给 CarLink 配对")\n                self.dismiss(animated: true) { completion?(result) }')
+          swap14('停车测试 · 每轮需确认刷新','LS6 LINK   /   14     ·     停车后使用')
+          between14('            if indexPath.row == 0 {\n                let ready =','        } else if indexPath.section == 1 {',r'''            let local = bridge == nil
+                      let ready = !scanningRound && !discovery.busy && network == nil && !joining && permit == 0 && (local || canProceed)
+                      let sample = discovery.relaySnapshot(remoteCount)
+                      let stages = ["准备连接","连接蓝牙","发现服务","检查通道","开启通知","发送请求","等待回复","接收参数"]
+                      let phase = stages[min(7,max(0,sample["phase"] ?? 0))]
+                      cell.backgroundColor = UIColor(red:0.10,green:0.128,blue:0.16,alpha:1)
+                      cell.detailTextLabel?.textColor = .secondaryLabel
+                      cell.detailTextLabel?.font = .preferredFont(forTextStyle:.subheadline)
+                      if indexPath.row == 0 {
+                          cell.textLabel?.font = .preferredFont(forTextStyle:.title2)
+                          cell.textLabel?.text = scanningRound ? "搜索接收端" : network != nil ? "加入车机网络" : discovery.busy ? phase : local ? (localRuns > 0 ? "等待重新连接" : "等待连接") : bridgeLabel
+                          if network != nil { cell.detailTextLabel?.text = message }
+                          else if scanningRound { cell.detailTextLabel?.text = localHint }
+                          else if discovery.busy { cell.detailTextLabel?.text = discovery.status }
+                          else if !local && localHint.contains("广播") { cell.detailTextLabel?.text = localHint }
+                          else if !local { cell.detailTextLabel?.text = permit > 0 ? "等待电脑下发参数" : advice }
+                          else { cell.detailTextLabel?.text = localHint }
+                      } else if indexPath.row == 1 {
+                          let repeated = local ? localRuns > 0 : remoteCount > 0
+                          cell.backgroundColor = ready ? .systemBlue : .tertiarySystemFill
+                          cell.textLabel?.textColor = ready ? .white : .secondaryLabel
+                          cell.textLabel?.textAlignment = .center
+                          cell.textLabel?.font = .preferredFont(forTextStyle:.headline)
+                          cell.textLabel?.text = ready ? (repeated ? "已刷新接收端，重新连接" : local ? "开始连接" : "已刷新，开始首轮") : scanningRound ? "搜索中…" : network != nil ? "正在交接网络" : discovery.busy ? "连接中…" : "等待电脑"
+                          cell.isUserInteractionEnabled = ready
+                      } else {
+                          cell.textLabel?.font = .preferredFont(forTextStyle:.footnote)
+                          let records = local ? discovery.ls6Reports : entries
+                          cell.textLabel?.text = records.isEmpty ? "连接提示" : "最近记录"
+                          cell.detailTextLabel?.text = records.isEmpty ? "单个接收端自动连接。若需重试，请先退出并重新打开车机或平板的互联页面。" : records.prefix(4).joined(separator:"\n\n")
+                      }
+          ''')
+          swap14('            if indexPath.row == 0 { configureRemote() }','            if indexPath.row == 1 { beginFreshScan() }')
+          p.write_text(t.replace('LS6 V13','LS6 V14'))
+
+
+          p=Path("App/ReceiverViewController.swift")
+          t=p.read_text()
+          swap14('    private let startButton = UIButton(type: .system)',r'''    private let startButton = UIButton(type: .system)
+              private let linkOptions = UIButton(type:.system)
+              private var identityHints = [UIView]()
+              private var linkTap:TimeInterval?
+              private var wirelessHome:Bool {
+                  outputMode == .carLinkDirect && modeControl.selectedSegmentIndex == 1
+              }
+              private func updateHome14() {
+                  identityHints.forEach { $0.isHidden = identity != nil }
+                  linkOptions.isHidden = !wirelessHome || running || waitingForNetwork
+                  connectionHelp.isHidden = wirelessHome
+                  networkSummary.isHidden = wirelessHome
+                  guard wirelessHome, !running, !waitingForNetwork else { return }
+                  heading.text = "无线 CarLink"
+                  explanation.text = "打开车机或平板的互联页面，保持接收端等待连接。"
+                  startButton.setTitle("开始连接", for:.normal)
+                  startButton.configuration?.image = UIImage(systemName:"antenna.radiowaves.left.and.right")
+              }
+              @objc private func homeAction14() {
+                  guard wirelessHome, !running, !waitingForNetwork else { toggleReceiver(); return }
+                  openVehicleSetup(quick:true)
+              }''')
+          swap14('        title = "智己 LS6 车联"','''        title = "LS6 Link"
+                  overrideUserInterfaceStyle = .dark''')
+          swap14('        let heroStack = UIStackView(arrangedSubviews:', '        identityHints = [guide,folderNote,scan]\n        let heroStack = UIStackView(arrangedSubviews:')
+          swap14('        startButton.addTarget(self, action: #selector(toggleReceiver), for: .touchUpInside)','        startButton.addTarget(self, action: #selector(homeAction14), for: .touchUpInside)')
+          swap14('        heroStack.addArrangedSubview(startButton)',r'''        heroStack.addArrangedSubview(startButton)
+                  linkOptions.setTitle("其他连接方式  ﹀",for:.normal)
+                  linkOptions.titleLabel?.font = .preferredFont(forTextStyle:.subheadline)
+                  linkOptions.showsMenuAsPrimaryAction = true
+                  linkOptions.menu = UIMenu(children:[
+                      UIAction(title:"已在同一 Wi-Fi · 局域网直连",image:UIImage(systemName:"wifi")) { [weak self] _ in
+                          guard let self, !self.running, !self.waitingForNetwork, self.identity != nil else { return }
+                          self.toggleReceiver()
+                      },
+                      UIAction(title:"连接电脑调试",image:UIImage(systemName:"desktopcomputer")) { [weak self] _ in self?.openVehicleSetup() },
+                      UIAction(title:"接收端地址和画面",image:UIImage(systemName:"slider.horizontal.3")) { [weak self] _ in self?.revealSettings(output:true) }
+                  ])
+                  heroStack.addArrangedSubview(linkOptions)
+                  updateHome14()''')
+          swap14('        let restoredOutput = savedOutput.flatMap(HeadUnitOutput.init(rawValue:)) ?? migratedOutput','        let restoredOutput = savedOutput.flatMap(HeadUnitOutput.init(rawValue:)) ?? (UIDevice.current.userInterfaceIdiom == .phone ? .carLinkDirect : migratedOutput)')
+          swap14('        carLinkCard.isHidden = !showsLocalOutput || outputMode != .carLinkDirect','        carLinkCard.isHidden = !showsLocalOutput || outputMode != .carLinkDirect || (wirelessHome && !running && !waitingForNetwork)\n        updateHome14()')
+          swap14('        statusLabel.text = identity == nil ? CWL("需要导入 MFi 身份") : remote ? CWL("请选择接收端") : CWL("准备就绪")','        statusLabel.text = identity == nil ? CWL("需要导入 MFi 身份") : remote ? CWL("请选择接收端") : CWL("准备就绪")\n        updateHome14()')
+          swap14('    private func loadIdentity() {','    private func loadIdentity() {\n        defer { updateHome14() }')
+          swap14('    @objc private func scanLocalFolder() {','    @objc private func scanLocalFolder() {\n        defer { updateHome14() }')
+          swap14('    private func openVehicleSetup() {','    private func openVehicleSetup(quick:Bool = false) {')
+          swap14('        setup.onNetworkReceived = {','        setup.startOnAppearance = quick\n        linkTap = ProcessInfo.processInfo.systemUptime\n        setup.onNetworkReceived = {')
+          swap14('        let nav = UINavigationController(rootViewController: setup)','        let nav = UINavigationController(rootViewController: setup)\n        nav.overrideUserInterfaceStyle = .dark')
+          swap14('    private func log(_ message: String) {','''    private func log(_ message: String) {
+                  if message.contains("首个实际 H.264"), let start = linkTap {
+                      linkTap = nil
+                      log("[V14] 从打开连接页到首帧交给发送端 \\(Int((ProcessInfo.processInfo.systemUptime-start)*1000))ms",completion:nil)
+                  }''')
+          p.write_text(t.replace('AI 测试 · 连接电脑','无线连接与远程调试'))
+
           PY
           python3 Tools/generate_project.py
       - name: Compile and verify folder access
@@ -1096,13 +1387,13 @@ jobs:
           mkdir -p build/package/Payload
           ditto "$app" build/package/Payload/TDSCarKit.app
           cd build/package
-          zip -qry ../LS6-Link-13-unsigned.ipa Payload
+          zip -qry ../LS6-Link-14-unsigned.ipa Payload
           cd ..
-          unzip -tq LS6-Link-13-unsigned.ipa
+          unzip -tq LS6-Link-14-unsigned.ipa
           shasum -a 256 *.ipa > SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: LS6-Link-13-unsigned
+          name: LS6-Link-14-unsigned
           retention-days: 7
           path: |
             build/*.ipa
