@@ -957,6 +957,130 @@ jobs:
                   receiver.onCarLinkPairing =''')
           change(v,'    private func clearVehicleHandoff() {','''    private func clearVehicleHandoff() {
                   LS6Remote.handoff?.transition(9)''')
+          from pathlib import Path
+          def splice(a,b,x):
+           global t
+           i=t.index(a)
+           t=t[:i]+x+t[t.index(b,i):]
+          p13=Path('App/CarLinkSetupViewController.swift')
+          t=p13.read_text()
+          t=t.replace('/ls6/v1/', '/ls6/v3/').replace('发现并连接车机','AI 连接测试 · V13').replace('DispatchQueue.main.async { self?.connectRememberedVehicle() }','').replace('        applyLS6Mode()\n','\n').replace('LS6 V12','LS6 V13')
+          splice('        if bridge != nil { stopRemote(); return }','            field.isSecureTextEntry', '''        if let link = bridge {
+                      guard canProceed, !discovery.busy, network == nil, permit == 0 else { return }
+                      permit = Int.random(in: 1...1000000000)
+                      granted = ProcessInfo.processInfo.systemUptime
+                      canProceed = false
+                      refreshSoon()
+                      return
+                  }
+                  guard !finished, !discovery.busy, !joining, network == nil else { return }
+                  guard !displayedDevices.isEmpty else {
+                      bridgeLabel = "正在搜索 · 请打开车机互联页后重试"
+                      discovery.startScan()
+                      refreshSoon()
+                      return
+                  }
+                  let sheet = UIAlertController(title:"连接电脑", message:"停车后输入电脑上的六位码，选择接收端。20 分钟内仅传匿名设备编号、参数和阶段统计。每轮需刷新车机并确认，取消可退出。", preferredStyle:.alert)
+                  sheet.addTextField { field in
+                      field.placeholder = "六位配对码"
+                      field.keyboardType = .numberPad
+          '''.replace('if let link = bridge','if bridge != nil'))
+          t=t.replace('    private func configureRemote()', '''    private var permit = 0
+              private var granted = 0.0
+              private var canProceed = false
+              private var advice = ""
+              private var entries = [String]()
+              private func configureRemote()''').replace('        bridge = nil\n','        bridge = nil\n        permit = 0; canProceed = false\n')
+          splice('                      key.utf8.count == 32','                sheet?.textFields', '''                      key.utf8.count == 6, key.utf8.allSatisfy({ (48...57).contains($0) })
+                          else { self?.bridgeLabel = "请输入六位数字"; self?.refreshSoon(); return }
+          ''')
+          splice('                let link = LS6Remote(key)','                link.onEvent =',r'''                let link = LS6Remote(key + "." + UUID().uuidString)
+                          self.bridge = link
+                          self.permit = 0
+                          self.advice = ""
+                          self.canProceed = false
+                          let name = "v13.target." + device.id.uuidString
+                          let saved = UserDefaults.standard.integer(forKey:name)
+                          let targetID = saved > 0 ? saved : Int.random(in:1...2000000000)
+                          UserDefaults.standard.set(targetID,forKey:name)
+                          self.entries = UserDefaults.standard.stringArray(forKey:name+".history") ?? []
+                          link.snapshot = { [weak self] ack in
+                              guard let self else { return LS6Remote.idle(ack) }
+                              if ProcessInfo.processInfo.systemUptime - self.granted > 15 { self.permit = 0 }
+                              var s = self.remoteRound ? self.discovery.relaySnapshot(ack) : LS6Remote.idle(ack)
+                              s["permit"] = self.permit
+                              s["target"] = targetID
+                              s["ready"] = self.discovery.busy ? 0 : 1
+                              return s
+                          }
+                          link.onPath = { [weak self,weak link] text in
+                              guard let self, let link, self.bridge === link else { return }
+                              self.bridgeLabel = text
+                              self.canProceed = text == "电脑已连接" && link.readyFor == self.remoteCount && self.permit == 0
+                              if !link.note.isEmpty && self.advice != link.note {
+                                  self.advice = link.note
+                                  self.entries.insert(link.note,at:0)
+                                  self.entries = Array(self.entries.prefix(10))
+                                  UserDefaults.standard.set(self.entries,forKey:name+".history")
+                              }
+                              self.refreshSoon()
+                          }
+          ''')
+          splice('                    self.bridgeLabel = "远程在线','                    self.remoteCount +=', '''                    guard op == 1, self.permit > 0, !self.finished, !self.discovery.busy, !self.joining, self.network == nil,
+                                    self.discovery.bluetoothReady, let target = self.remoteVehicle,
+                                    UIApplication.shared.applicationState == .active else { self.stopRemote("设备未就绪，请重新配对"); return }
+                              self.permit = 0
+                              self.canProceed = false
+          ''')
+          t=t.replace('                link.showBanner(self.view.window)','').replace('                link.transition(8)','                link.showBanner(self.view.window)\n                link.transition(8)').replace('case 0: return 7','case 0: return 3').replace('case 1: return max(displayedDevices.count, 1)','case 1: return 0').replace('network == nil ? 1 : 5','network == nil ? 0 : 5')
+          splice('        ["连接方式",','    override func tableView(_ tableView: UITableView, cellForRowAt','''        if section == 0 { return "停车测试 · 每轮需确认刷新" }
+                  return section == 2 && network != nil ? "加入车机网络" : nil
+              }
+          ''')
+          splice('            switch indexPath.row {\\n                case 0:'.replace('                case','            case') if False else '        if indexPath.section == 0 {\n            switch indexPath.row','        } else if indexPath.section == 1 {',r'''        if indexPath.section == 0 {
+                      cell.selectionStyle = .none
+                      if indexPath.row == 0 {
+                          let ready = canProceed && !discovery.busy && network == nil
+                          cell.imageView?.image = UIImage(systemName: bridge == nil ? "antenna.radiowaves.left.and.right" : "arrow.clockwise.circle.fill")
+                          cell.textLabel?.font = .preferredFont(forTextStyle:.headline)
+                          cell.textLabel?.textColor = bridge == nil || ready ? .systemBlue : .secondaryLabel
+                          if bridge == nil { cell.textLabel?.text = "AI 测试 · 连接电脑" }
+                          else if ready { cell.textLabel?.text = remoteCount == 0 ? "已刷新车机，开始首轮" : "已刷新车机，开始下一轮" }
+                          else { cell.textLabel?.text = permit > 0 ? "等待电脑下发本轮参数" : discovery.busy ? "正在采集…" : "等待电脑分析" }
+                          cell.detailTextLabel?.text = ready ? "请先退出并重新打开车机互联页面，确认通道已释放，再点这里。未刷新请勿继续。" : bridgeLabel
+                      } else if indexPath.row == 1 {
+                          let s = discovery.relaySnapshot(remoteCount)
+                          let stages = ["准备","连接蓝牙","发现服务","发现特征","订阅通知","请求写入","等待回复","收到数据"]
+                          let phase = stages[min(7,max(0,s["phase"] ?? 0))]
+                          cell.textLabel?.text = bridge == nil ? "已发现 \(displayedDevices.count) 台候选设备" : bridgeLabel
+                          cell.detailTextLabel?.text = remoteRound ? "第 \(remoteCount) 轮 · \(phase) · \(s["elapsed"] ?? 0) ms · 收到 \(s["bytes"] ?? 0) B\n" + discovery.status : "每次确认只测试一次。切换网络不会自动开始下一轮。"
+                      } else {
+                          cell.textLabel?.text = "采集记录 · 最近 10 条"
+                          cell.detailTextLabel?.text = entries.isEmpty ? "等待采集" : entries.joined(separator:"\n\n")
+                      }
+          ''')
+          splice('        if !finished, bridge != nil, indexPath.section','        } else if indexPath.section == 2, let network {','''        guard !finished, !joining else { return }
+                  if indexPath.section == 0 {
+                      if indexPath.row == 0 { configureRemote() }
+          ''')
+          t=t.replace('    var snapshot: (','    var readyFor = -1\n    var note = ""\n    var snapshot: (')
+          t=t.replace('let reply = try? JSONDecoder().decode([String:Int].self,from:data),','let obj = try? JSONSerialization.jsonObject(with:data), let raw = obj as? [String:Any],\\n              let reply = Optional(raw.compactMapValues { $0 as? Int }),'.replace('\\n','\n'))
+          t=t.replace('        onPath?(hostAge','''        readyFor = reply["readyFor"] ?? -1
+                  note = raw["note"] as? String ?? ""
+                  onPath?(hostAge''').replace('if stage == 0, id > ack, op == 1,','''if stage == 0, id == ack + 1, op == 1, hostAge >= 0, hostAge < 6,
+                     let grant = reply["permit"], grant > 0, snapshot?(ack)["permit"] == grant,''')
+          t=t.replace('ack >= 6','ack >= 16')
+          p13.write_text(t)
+          p13=Path('App/CarLinkDiscovery.swift')
+          t=p13.read_text().replace('LS6 V12','LS6 V13')
+          for i,part in enumerate(['central.connect(peripheral)','peripheral.discoverServices(','peripheral.discoverCharacteristics(','peripheral.setNotifyValue(','sample["state"] = 2','if replyFragments == 0 { sample["state"] = 3','sample["state"] = 4'],1):
+           assert t.count(part)==1,part
+           t=t.replace(part,'sample["phase"] = '+str(i)+'; '+part)
+          p13.write_text(t)
+          p13=Path('App/ReceiverViewController.swift')
+          t=p13.read_text()
+          splice('            SettingsSection("LS6 V12 · 连接模式','            SettingsSection("局域网直连','')
+          p13.write_text(t.replace('蓝牙搜索并连接车机','AI 测试 · 连接电脑'))
           PY
           python3 Tools/generate_project.py
       - name: Compile and verify folder access
@@ -972,13 +1096,13 @@ jobs:
           mkdir -p build/package/Payload
           ditto "$app" build/package/Payload/TDSCarKit.app
           cd build/package
-          zip -qry ../LS6-Link-12-Live-unsigned.ipa Payload
+          zip -qry ../LS6-Link-13-unsigned.ipa Payload
           cd ..
-          unzip -tq LS6-Link-12-Live-unsigned.ipa
+          unzip -tq LS6-Link-13-unsigned.ipa
           shasum -a 256 *.ipa > SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: LS6-Link-12-Live-unsigned
+          name: LS6-Link-13-unsigned
           retention-days: 7
           path: |
             build/*.ipa
