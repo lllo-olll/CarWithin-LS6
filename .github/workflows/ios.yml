@@ -22,6 +22,19 @@ jobs:
           rustup target add aarch64-apple-ios
           bash Tools/build_carlink_direct.sh
           bash Tools/build_carlink_vehicle.sh
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path('App/NinebotVehicleKeyStore.swift')
+          src = path.read_text()
+          old = '[record.confirmedKey, record.pendingKey].allSatisfy({ $0 == nil || $0!.count == 32 || $0!.count == 16 })'
+          new = '''[record.confirmedKey, record.pendingKey].allSatisfy({ (key: Data?) -> Bool in
+                            guard let key = key else { return true }
+                            let size: Int = key.count
+                            return size == 32 || size == 16
+                        })'''
+          assert src.count(old) == 1
+          path.write_text(src.replace(old, new))
+          PY
           python3 Tools/generate_project.py
       - name: Compile unsigned app
         run: |
