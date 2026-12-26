@@ -436,7 +436,7 @@ jobs:
           change(setup,'case 0: return 3','case 0: return 6')
           change(setup,'case 2: cell.textLabel?.text = discovery.status',r'''case 2: cell.textLabel?.text = discovery.status
                       case 3:
-                          cell.textLabel?.text = "V12 · 握手参数"
+                          cell.textLabel?.text = "V12 Live · 握手参数"
                           cell.detailTextLabel?.text = planNote
                           cell.accessoryType = .disclosureIndicator
                       case 4:
@@ -559,6 +559,7 @@ jobs:
                               self.discovery.requestNetwork(target)
                               if !self.discovery.busy { self.stopRemote("启动失败，请重新扫描") }
                           }
+                          link.showBanner(self.view.window)
                           link.poll()
                           self.refreshSoon()
                       })
@@ -668,6 +669,90 @@ jobs:
               }
           }
           @MainActor final class LS6Remote {
+              private let banner = UILabel()
+              private var terminalText = "远程测试已停止"
+              private var hostAge = -1
+              private var flow = 0
+              private var totalSteps = 0
+              private var pathName = ""
+              private var computerSeen = false
+              private var notifiedDone = false
+              func showBanner(_ host: UIWindow?) {
+                  guard let host else { return }
+                  banner.translatesAutoresizingMaskIntoConstraints = false
+                  banner.isUserInteractionEnabled = false
+                  banner.textAlignment = .center
+                  banner.numberOfLines = 3
+                  banner.font = .monospacedDigitSystemFont(ofSize:14,weight:.medium)
+                  banner.adjustsFontSizeToFitWidth = true
+                  banner.minimumScaleFactor = 0.75
+                  banner.textColor = .white
+                  banner.layer.cornerRadius = 12
+                  banner.clipsToBounds = true
+                  banner.accessibilityIdentifier = "LS6.LiveStatus"
+                  host.addSubview(banner)
+                  let safe = host.safeAreaLayoutGuide
+                  NSLayoutConstraint.activate([
+                      banner.centerXAnchor.constraint(equalTo:safe.centerXAnchor),
+                      banner.topAnchor.constraint(equalTo:safe.topAnchor,constant:50),
+                      banner.widthAnchor.constraint(equalTo:safe.widthAnchor,constant:-24),
+                      banner.heightAnchor.constraint(equalToConstant:66)
+                  ])
+                  display("正在连接 VPS","尚未开始测试","请保持本页在前台",.systemIndigo)
+              }
+              private func display(_ a:String,_ b:String,_ c:String,_ color:UIColor) {
+                  banner.text = a + "\n" + b + "\n" + c
+                  banner.backgroundColor = color.withAlphaComponent(0.97)
+              }
+              private func updateBanner() {
+                  let now = ProcessInfo.processInfo.systemUptime
+                  let silence = max(0,Int(now - lastOK))
+                  let wait = hostAge < 0 ? -1 : hostAge + silence
+                  let state = lastSample?["state"] ?? 0
+                  let index = totalSteps > 0 ? "\(ack)/\(totalSteps)" : String(ack)
+                  let time = (lastSample?["elapsed"] ?? 0)/1000
+                  var phase = "等待电脑下发测试"
+                  if stage == 8 { phase = "已收到网络参数 · 等待网络交接" }
+                  else if stage == 4 { phase = "正在协商投屏" }
+                  else if stage == 6 { phase = "Playing · 投屏会话已建立" }
+                  else if stage == 9 { phase = "投屏流程已结束" }
+                  else if ack > 0 {
+                      switch state {
+                      case 1: phase = "连接车机蓝牙"
+                      case 2: phase = "已写入 · 等待确认"
+                      case 3: phase = "写入已确认 · 等待回复"
+                      case 4: phase = "已收到数据 · 检查参数"
+                      case 5,7:
+                          if flow == 2 { phase = "本轮结束 · 准备下一轮" }
+                          else if flow == 3 || ack >= 6 { phase = "测试结束 · 可回电脑查看" }
+                          else { phase = "本轮结束 · 等待下一条指令" }
+                      default: phase = "准备测试"
+                      }
+                      phase = "第 " + index + " 轮 · " + phase + " · " + String(time) + "s"
+                  }
+                  if failures > 0 || silence >= 5 {
+                      display("网络中断 · 自动重连中",phase,"距上次回传 \(silence)s · 暂存 \(queue.count) 条",.systemOrange)
+                  } else if !pathName.isEmpty {
+                      let ok = wait >= 0 && wait < 6
+                      let line = ok ? "连接成功 · VPS 和电脑在线" : (computerSeen ? "VPS 在线 · 电脑心跳中断" : "已连接 VPS · 等待电脑确认")
+                      let clock = wait < 0 ? "等待心跳" : "电脑心跳 \(wait)s 前"
+                      display(line,phase,pathName + " · " + clock + " · 会话 \(Int(now-started))s",ok ? .systemTeal : .systemIndigo)
+                      if ok && !computerSeen { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+                      computerSeen = ok || computerSeen
+                      if (flow == 3 || ack >= 6) && (state == 5 || state == 7) && !notifiedDone {
+                          notifiedDone = true
+                          UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                      }
+                  }
+              }
+              private func finalBanner() {
+                  let wasPlaying = stage == 6 && terminating
+                  let note = wasPlaying ? "Playing · 请确认实际画面" : terminalText
+                  display("调试已结束",note,"可回电脑查看已回传记录",wasPlaying ? .systemTeal : .systemIndigo)
+                  if banner.superview != nil { UINotificationFeedbackGenerator().notificationOccurred(wasPlaying ? .success : .warning) }
+                  let label = banner
+                  DispatchQueue.main.asyncAfter(deadline:.now()+5) { label.removeFromSuperview() }
+              }
               private let key: String
               private let session: URLSession
               private var ack = 0
@@ -743,7 +828,11 @@ jobs:
               func poll() {
                   guard live else { return }
                   let now = ProcessInfo.processInfo.systemUptime
-                  guard now-started < 1200, now-lastOK < 150 else { terminate(); return }
+                  guard now-started < 1200, now-lastOK < 150 else {
+                      terminalText = now-started >= 1200 ? "会话已到期" : "网络超时，未回传记录请在手机查看"
+                      terminate(); return
+                  }
+                  updateBanner()
                   if UIApplication.shared.applicationState == .active {
                       capture()
                       if !waiting { send() }
@@ -771,7 +860,7 @@ jobs:
               private func received(_ round: Int,_ status: [String:Int],_ code: Int,_ data: Data) {
                   guard live, generation == round else { return }
                   waiting = false
-                  if code == 403 || code == 400 { terminate(); return }
+                  if code == 403 || code == 400 { terminalText = "会话已关闭或配对码无效"; terminate(); return }
                   guard code == 200, let reply = try? JSONDecoder().decode([String:Int].self,from:data),
                         let id = reply["id"], let op = reply["op"] else {
                       cellular.toggle()
@@ -784,8 +873,13 @@ jobs:
                   failures = 0
                   if queue.first == status { queue.removeFirst() }
                   if status["state"] == 6 || status["state"] == 9 { terminate(); return }
-                  onPath?(cellular ? "蜂窝在线" : "系统网络在线")
-                  if id > ack && op == 2 { ack = id; terminate(); return }
+                  pathName = cellular ? "蜂窝网络" : "系统网络"
+                  hostAge = reply["pc"] ?? (op == 1 ? 0 : -1)
+                  flow = reply["progress"] ?? 0
+                  totalSteps = reply["total"] ?? 0
+                  updateBanner()
+                  onPath?(hostAge >= 0 && hostAge < 6 ? "电脑已连接" : "VPS 在线")
+                  if id > ack && op == 2 { ack = id; terminalText = "电脑已停止测试"; terminate(); return }
                   if stage == 0, id > ack, op == 1, let kind = reply["kind"], let delay = reply["delay"],
                      (kind == 1001 || kind == 1002), (-1...5000).contains(delay), queue.isEmpty,
                      UIApplication.shared.applicationState == .active {
@@ -804,6 +898,7 @@ jobs:
               func close() {
                   guard live else { return }
                   live = false
+                  finalBanner()
                   cell.cancel()
                   task?.cancel()
                   if !terminating {
@@ -817,7 +912,13 @@ jobs:
                   onEvent = nil
                   onPath = nil
               }
-              deinit { if live { session.invalidateAndCancel() } }
+              deinit {
+                  if live {
+                      session.invalidateAndCancel()
+                      let label = banner
+                      DispatchQueue.main.async { label.removeFromSuperview() }
+                  }
+              }
           }
           ''')
           change(setup,'                link.onEvent = {',r'''                link.onPath = { [weak self] text in
@@ -871,13 +972,13 @@ jobs:
           mkdir -p build/package/Payload
           ditto "$app" build/package/Payload/TDSCarKit.app
           cd build/package
-          zip -qry ../LS6-Link-12-unsigned.ipa Payload
+          zip -qry ../LS6-Link-12-Live-unsigned.ipa Payload
           cd ..
-          unzip -tq LS6-Link-12-unsigned.ipa
+          unzip -tq LS6-Link-12-Live-unsigned.ipa
           shasum -a 256 *.ipa > SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: LS6-Link-12-unsigned
+          name: LS6-Link-12-Live-unsigned
           retention-days: 7
           path: |
             build/*.ipa
