@@ -183,10 +183,10 @@ jobs:
               rows=f.read_text().splitlines(True)
               f.write_text(''.join(row for row in rows if not row.startswith(('"适用于启源 A07 类车机。','"原厂车机（实验）"'))))
           setup = 'CarLinkSetupViewController'
-          change(setup,'LS6 测试版使用先请求顺序；本页保留热点请求与直连试验供单独测试','LS6 V10，实际蓝牙顺序见本轮 GATT 日志')
+          change(setup,'LS6 测试版使用先请求顺序；本页保留热点请求与直连试验供单独测试','LS6 V11，实际蓝牙顺序见本轮 GATT 日志')
           change(setup,'if let root, CarLinkPairingStore.hasStoredPeer(root: root, vehicleID: device.id) {','if !UserDefaults.standard.bool(forKey: "ls6AskPin"), let root, CarLinkPairingStore.hasStoredPeer(root: root, vehicleID: device.id) {')
           change(setup,'输入车机 CarLink 页面当前显示的六位数字，再开始连接。连接码仅用于本轮，不会保存。','车机已有六位码时可提前输入。车机还没显示码，请点「稍后输入」。此窗口不会让车机生成新码。')
-          change('CarLinkDiscovery','先订阅再写请求（内部排查）','先订阅再写请求（LS6 V10）')
+          change('CarLinkDiscovery','先订阅再写请求（内部排查）','先订阅再写请求（LS6 V11）')
           change('CarLinkDiscovery','finish("车机回复订阅失败，停止本次网络引导")','finish("蓝牙回复订阅失败，尚未取得车机网络参数。请切换编号模式后重试。")')
           change(setup,'private let requestControl = UISegmentedControl(items: ["热点请求", "直连试验"])','''private let requestControl = UISegmentedControl(items: ["1", "2", "3", "4", "5", "6"])
               private let modeLabels = ["先订阅 · 热点", "先订阅 · 直连", "先请求 · 热点（原版）", "先请求 · 直连", "配置实验 · 热点", "配置实验 · 直连"]
@@ -196,7 +196,7 @@ jobs:
                   discovery.requestBeforeSubscription = index >= 2
                   discovery.ls6Wait = index >= 4
                   UserDefaults.standard.set(index, forKey: "ls6ModeIndex")
-                  discovery.recordNetworkStep("[LS6 V10] 模式" + String(index + 1) + " · " + modeLabels[index])
+                  discovery.recordNetworkStep("[LS6 V11] 模式" + String(index + 1) + " · " + modeLabels[index])
               }
               ''')
           change(setup,'requestControl.selectedSegmentIndex = 0','requestControl.selectedSegmentIndex = min(5, max(0, UserDefaults.standard.integer(forKey: "ls6ModeIndex")))')
@@ -243,7 +243,7 @@ jobs:
           change('CarLinkDiscovery','                subscribeToReply(peripheral, characteristic: reply)',r'''                if ls6Wait {
                               let round = ls6Round
                               let ms = ls6Plan.subscribeMs
-                              record("[LS6 V10] subscribeMs=\(ms), keepWaitingOnError10=\(ls6Plan.keepWaitingOnError10), timeoutSeconds=\(ls6Plan.timeoutSeconds)")
+                              record("[LS6 V11] subscribeMs=\(ms), keepWaitingOnError10=\(ls6Plan.keepWaitingOnError10), timeoutSeconds=\(ls6Plan.timeoutSeconds)")
                               if ms < 0 { record("本轮不订阅，等待有效回复"); return }
                               if ms == 0 { subscribeToReply(peripheral, characteristic: reply); return }
                               DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(ms)) { [weak self] in
@@ -257,7 +257,7 @@ jobs:
           change('CarLinkDiscovery','guard error == nil, characteristic.isNotifying else {','''if requestBeforeSubscription, awaitingBootstrap, ls6Plan.keepWaitingOnError10,
                      let e = error as NSError?, e.domain == "CBATTErrorDomain", e.code == 10 {
                       subscriptionExpiresAt = 0
-                      record("[LS6 V10] 订阅错误 10，继续等待有效回复，不重发")
+                      record("[LS6 V11] 订阅错误 10，继续等待有效回复，不重发")
                       return
                   }
                   guard error == nil, characteristic.isNotifying else {''')
@@ -271,7 +271,7 @@ jobs:
                   }, for: .valueChanged)
                   return toggle
               }()''')
-          change(v,'SettingsSection("局域网直连", footer: "使用车机热点可留空。','''SettingsSection("LS6 V10 · 连接模式", footer: "在蓝牙搜索页顶部选择 1–6，自动记住最后选择。1/2 先订阅，3/4 先请求，5/6 先写后按文件 LS6.json 测试，首次连接自动创建。subscribeMs 为 -1 不订阅，0 立即订阅，1–5000 延迟毫秒。单数热点，双数直连。此开关仅控制手机输入框，车机未出码时点稍后输入。", [
+          change(v,'SettingsSection("局域网直连", footer: "使用车机热点可留空。','''SettingsSection("LS6 V11 · 连接模式", footer: "在蓝牙搜索页顶部选择 1–6，自动记住最后选择。1/2 先订阅，3/4 先请求，5/6 先写后按文件 LS6.json 测试，首次连接自动创建。subscribeMs 为 -1 不订阅，0 立即订阅，1–5000 延迟毫秒。单数热点，双数直连。此开关仅控制手机输入框，车机未出码时点稍后输入。", [
                           .control("已有记录也询问连接码", icon: ("number", .systemBlue), ls6PinSwitch)
                       ]),
                       SettingsSection("局域网直连", footer: "使用车机热点可留空。''')
@@ -287,7 +287,7 @@ jobs:
                   let ms = Int((now - (ls6SentAt ?? operationStartedAt)) * 1000)
                   let stamp = label + " +" + String(ms) + "ms"
                   ls6Trace.append(stamp)
-                  record("[LS6 V10] " + stamp)
+                  record("[LS6 V11] " + stamp)
               }
               private struct LS6Plan: Codable {''')
           change(d,'    private func loadLS6Plan() {',r'''    var planValues: (Int, Int, Bool) {
@@ -318,7 +318,7 @@ jobs:
                   ls6Strategy = !requestBeforeSubscription ? "先订阅" :
                       (ls6Wait && ls6Plan.subscribeMs < 0 ? "不订阅" : "先写后订阅 " + String(ls6Wait ? ls6Plan.subscribeMs : 0) + "ms")
                   delivery =''')
-          change(d,'        record("GATT 顺序：\\(requestBeforeSubscription ? "先写请求再订阅（LS6 测试）" : "先订阅再写请求（LS6 V10）")")',r'''        record("GATT 顺序：" + ls6Strategy)''')
+          change(d,'        record("GATT 顺序：\\(requestBeforeSubscription ? "先写请求再订阅（LS6 测试）" : "先订阅再写请求（LS6 V11）")")',r'''        record("GATT 顺序：" + ls6Strategy)''')
           change(d,'        peripheral.writeValue(request, for: target, type: .withResponse)',r'''        ls6SentAt = ProcessInfo.processInfo.systemUptime
                   ls6Stamp("写入" + String(request.count) + "B")
                   peripheral.writeValue(request, for: target, type: .withResponse)''')
@@ -326,9 +326,9 @@ jobs:
                   peripheral.setNotifyValue(true, for: characteristic)''')
           change(d,'        if error != nil { recordError(error, context: "回复通知订阅失败") }','''        ls6Stamp(error.map { "订阅错误" + String(($0 as NSError).code) } ?? (characteristic.isNotifying ? "订阅成功" : "订阅未启用"))
                   if error != nil { recordError(error, context: "回复通知订阅失败") }''')
-          change(d,'            record("[LS6 V10] 订阅错误 10，继续等待有效回复，不重发")','''            phase = "订阅错误 10 后等待业务回复"
+          change(d,'            record("[LS6 V11] 订阅错误 10，继续等待有效回复，不重发")','''            phase = "订阅错误 10 后等待业务回复"
                       status = phase
-                      record("[LS6 V10] 订阅错误 10，继续等待有效回复，不重发")''')
+                      record("[LS6 V11] 订阅错误 10，继续等待有效回复，不重发")''')
           change(d,'            if let parameters = delivery.confirmWrite()', '''            ls6Stamp("写确认")
                       if let parameters = delivery.confirmWrite()''')
           change(d,'phase = delivery.subscriptionAcknowledged ? "等待车机网络参数" : "订阅网络引导回复"','phase = "等待车机网络参数"')
@@ -343,7 +343,7 @@ jobs:
                   let summary = "#\(connectionNumber) · \(requestKind) · \(ls6Strategy) · \(result)\n" +
                       ls6Trace.joined(separator: " → ") + " · 总计\(Int((ProcessInfo.processInfo.systemUptime - operationStartedAt) * 1000))ms"
                   ls6Reports = Array(([summary] + ls6Reports).prefix(6))
-                  record("[LS6 V10] " + summary.replacingOccurrences(of: "\n", with: " | "))''')
+                  record("[LS6 V11] " + summary.replacingOccurrences(of: "\n", with: " | "))''')
           change(setup,'    private func applyLS6Mode() {',r'''    private var comparisonID: UUID?
               private var comparing: Bool { comparisonID != nil }
               private var comparisonLabel = "同车对照 · 最多两次"
@@ -389,7 +389,7 @@ jobs:
                   discovery.requestBeforeSubscription = true
                   discovery.ls6Wait = true
                   discovery.comparisonDelay = delay
-                  discovery.recordNetworkStep("[LS6 V10] " + comparisonLabel)
+                  discovery.recordNetworkStep("[LS6 V11] " + comparisonLabel)
                   discovery.requestNetwork(device)
                   if !discovery.busy { endComparison() }
                   refreshSoon()
@@ -436,7 +436,7 @@ jobs:
           change(setup,'case 0: return 3','case 0: return 6')
           change(setup,'case 2: cell.textLabel?.text = discovery.status',r'''case 2: cell.textLabel?.text = discovery.status
                       case 3:
-                          cell.textLabel?.text = "V10 · 握手参数"
+                          cell.textLabel?.text = "V11 · 握手参数"
                           cell.detailTextLabel?.text = planNote
                           cell.accessoryType = .disclosureIndicator
                       case 4:
@@ -460,6 +460,218 @@ jobs:
           change(setup,'cell.detailTextLabel?.text = modeLabels[max(0, requestControl.selectedSegmentIndex)]','cell.detailTextLabel?.text = modeLabels[max(0, requestControl.selectedSegmentIndex)] + (discovery.ls6Wait ? " · 手动选车" : "")')
           change(setup,'        guard !discovery.busy, !joining else { return }\n        pendingPIN?.clear()', '        guard !comparing, !discovery.busy, !joining else { return }\n        pendingPIN?.clear()')
           change(d,'let stamp = label + " +" + String(ms) + "ms"', 'let stamp = label + (ls6SentAt == nil ? " 连接+" : " 写入+") + String(ms) + "ms"')
+          change(d,'    private var ls6Trace = [String]()',r'''    private(set) var sample: [String:Int] = [:]
+              private var tickMS: Int { min(120000,max(0,Int((ProcessInfo.processInfo.systemUptime - operationStartedAt) * 1000))) }
+              func relaySnapshot(_ ack: Int) -> [String:Int] {
+                  var result = sample
+                  result["ack"] = ack
+                  if busy && !outcomeRecorded { result["elapsed"] = tickMS }
+                  return result
+              }
+              private var ls6Trace = [String]()''')
+          change(d,'        ls6Trace.removeAll()', '''        ls6Trace.removeAll()
+                  sample = ["state":1,"kind":requestKind,"delay":ls6Plan.subscribeMs,"elapsed":0,"write":-1,"sent":-1,"sub":-1,"subcode":-1,"first":-1,"size":0,"bytes":0,"count":0,"error":-1]''')
+          change(d,'        let knownDomains = [','''        sample["error"] = min(65535,max(-1,failure.code))
+                  let knownDomains = [''')
+          change(d,'        ls6SentAt = ProcessInfo.processInfo.systemUptime','''        sample["sent"] = tickMS
+                  sample["state"] = 2
+                  sample["size"] = request.count
+                  ls6SentAt = ProcessInfo.processInfo.systemUptime''')
+          change(d,'            ls6Stamp("写确认")','''            sample["write"] = tickMS
+                      if replyFragments == 0 { sample["state"] = 3 }
+                      ls6Stamp("写确认")''')
+          change(d,'        ls6Stamp(error.map','''        sample["sub"] = tickMS
+                  sample["subcode"] = min(65535,max(0,(error as NSError?)?.code ?? (characteristic.isNotifying ? 0 : 65535)))
+                  ls6Stamp(error.map''')
+          change(d,'            if replyFragments == 0 { ls6Stamp','''            if replyFragments == 0 { sample["first"] = tickMS }
+                      sample["state"] = 4
+                      sample["bytes"] = min(65536,replyBytes + value.count)
+                      sample["count"] = min(1024,replyFragments + 1)
+                      if replyFragments == 0 { ls6Stamp''')
+          change(d,'        let result = received ?', '''        sample["elapsed"] = tickMS
+                  sample["state"] = received ? 6 : (canCompareAgain ? 5 : 7)
+                  let result = received ?''')
+          change(setup,'    private var comparisonID: UUID?',r'''    private var bridge: LS6Remote?
+              private var bridgeLabel = "远程测试 · 未连接"
+              private var remoteVehicle: CarLinkCandidate?
+              private var remoteRound = false
+              private var remoteCount = 0
+              private func stopRemote(_ info: String = "远程测试已关闭") {
+                  guard let conn = bridge else { return }
+                  bridge = nil
+                  conn.close()
+                  remoteVehicle = nil
+                  bridgeLabel = info
+                  if remoteRound {
+                      remoteRound = false
+                      if !discovery.isHoldingNetworkConnection && discovery.busy { discovery.stop() }
+                      discovery.comparisonDelay = nil
+                      applyLS6Mode()
+                  }
+                  refreshSoon()
+              }
+              private func configureRemote() {
+                  if bridge != nil { stopRemote(); return }
+                  guard !finished, !discovery.busy, !joining, !comparing, network == nil, !displayedDevices.isEmpty else { return }
+                  let sheet = UIAlertController(title:"授权本轮远程测试", message:"停车后粘贴电脑生成的临时码，选择下方车机。最多 20 分钟、6 次。只回传阶段、时间、字节数和错误码。点远程测试行、切后台或取得参数即停止。", preferredStyle:.alert)
+                  sheet.addTextField { field in
+                      field.placeholder = "临时配对码"
+                      field.isSecureTextEntry = true
+                      field.autocorrectionType = .no
+                      field.autocapitalizationType = .none
+                  }
+                  for device in displayedDevices {
+                      sheet.addAction(UIAlertAction(title:device.name + " · " + String(device.rssi) + " dBm",style:.default) { [weak self, weak sheet] _ in
+                          guard let self, !self.finished, !self.discovery.busy, self.bridge == nil,
+                                let key = sheet?.textFields?.first?.text?.trimmingCharacters(in:.whitespacesAndNewlines),
+                                key.utf8.count == 32, key.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") })
+                          else { self?.bridgeLabel = "配对码须为 32 位，请重新粘贴"; self?.refreshSoon(); return }
+                          sheet?.textFields?.first?.text = nil
+                          self.autoConnectAttempted = true
+                          self.discovery.stopScan()
+                          self.pendingPIN?.clear()
+                          self.pendingPIN = nil
+                          self.remoteVehicle = device
+                          self.remoteCount = 0
+                          self.remoteRound = false
+                          self.bridgeLabel = "正在连接 · 点此停止"
+                          let link = LS6Remote(key)
+                          self.bridge = link
+                          link.snapshot = { [weak self] ack in
+                              guard let self, self.remoteRound else { return LS6Remote.idle(ack) }
+                              return self.discovery.relaySnapshot(ack)
+                          }
+                          link.onEvent = { [weak self,weak link] op,kind,delay in
+                              guard let self, let link, self.bridge === link else { return }
+                              if op < 0 || op == 2 { self.stopRemote(op == 2 ? "电脑已停止测试" : "远程已关闭 · 检查网络或配对码"); return }
+                              self.bridgeLabel = "远程在线 · \(self.remoteCount)/6 · 点此停止"
+                              self.refreshSoon()
+                              guard op == 1, !self.finished, !self.discovery.busy, !self.joining, self.network == nil,
+                                    self.discovery.bluetoothReady, let target = self.remoteVehicle,
+                                    UIApplication.shared.applicationState == .active, self.remoteCount < 6 else { return }
+                              self.remoteCount += 1
+                              self.remoteRound = true
+                              self.autoJoinAttempted = false
+                              self.discovery.requestKind = kind
+                              self.discovery.requestBeforeSubscription = true
+                              self.discovery.ls6Wait = true
+                              self.discovery.comparisonDelay = delay
+                              self.discovery.requestNetwork(target)
+                              if !self.discovery.busy { self.stopRemote("启动失败，请重新扫描") }
+                          }
+                          link.poll()
+                          self.refreshSoon()
+                      })
+                  }
+                  sheet.addAction(UIAlertAction(title:"取消",style:.cancel))
+                  present(sheet,animated:true)
+              }
+              private var comparisonID: UUID?''')
+          change(setup,'        onCancelled?()', '        stopRemote()\n        onCancelled?()')
+          change(setup,'    @objc private func enteredBackground() {','    @objc private func enteredBackground() {\n        stopRemote()')
+          change(setup,'            self.network = parameters','''            if let link = self.bridge {
+                          self.bridgeLabel = "已取得网络参数 · 结束远程控制"
+                          self.bridge = nil
+                          self.remoteVehicle = nil
+                          self.remoteRound = false
+                          self.discovery.comparisonDelay = nil
+                          link.complete()
+                      }
+                      self.network = parameters''')
+          change(setup,'case 0: return 6','case 0: return 7')
+          change(setup,'                cell.textLabel?.text = "本页测试记录 · 最近六次"','''                cell.textLabel?.text = bridgeLabel
+                          cell.textLabel?.textColor = bridge == nil ? .systemBlue : .systemRed
+                          cell.detailTextLabel?.text = bridge == nil ? "先扫描车机，再点此授权电脑测试" : "保持本页在前台 · 仅控制已选择的车机"
+                      case 6:
+                          cell.textLabel?.text = "本页测试记录 · 最近六次"''')
+          change(setup,'        if comparing {\n            if indexPath.section', '''        if indexPath.section == 0 && indexPath.row == 5 { configureRemote(); return }
+                  if bridge != nil { return }
+                  if comparing {
+                      if indexPath.section''')
+          change(setup,'self.requestControl.isEnabled = !self.comparing','self.requestControl.isEnabled = self.bridge == nil && !self.comparing')
+          change(setup,'        guard !comparing, !discovery.busy, !joining else { return }','        guard bridge == nil, !comparing, !discovery.busy, !joining else { return }')
+
+          with Path('App/CarLinkSetupViewController.swift').open('a') as out: out.write(r'''
+          private final class LS6NoRedirect: NSObject, URLSessionTaskDelegate {
+              func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+                  completionHandler(nil)
+              }
+          }
+          @MainActor private final class LS6Remote {
+              private let key: String
+              private let session: URLSession
+              private var ack = 0
+              private var live = true
+              private var task: URLSessionDataTask?
+              private var lastOK = ProcessInfo.processInfo.systemUptime
+              private let started = ProcessInfo.processInfo.systemUptime
+              var snapshot: ((Int) -> [String:Int])?
+              var onEvent: ((Int,Int,Int) -> Void)?
+              init(_ value: String) {
+                  key = value
+                  let cfg = URLSessionConfiguration.ephemeral
+                  cfg.timeoutIntervalForRequest = 4
+                  cfg.timeoutIntervalForResource = 5
+                  cfg.httpShouldSetCookies = false
+                  cfg.urlCache = nil
+                  cfg.urlCredentialStorage = nil
+                  session = URLSession(configuration:cfg,delegate:LS6NoRedirect(),delegateQueue:nil)
+              }
+              static func idle(_ id: Int) -> [String:Int] {
+                  ["ack":id,"state":0,"kind":0,"delay":0,"elapsed":0,"sent":-1,"write":-1,"sub":-1,"subcode":-1,"first":-1,"size":0,"bytes":0,"count":0,"error":-1]
+              }
+              private func request(_ state: [String:Int]) -> URLRequest {
+                  var r = URLRequest(url:URL(string:"https://jingtao.duckdns.org/ls6/v1/poll")!)
+                  r.httpMethod = "POST"
+                  r.setValue("Bearer " + key,forHTTPHeaderField:"Authorization")
+                  r.setValue("application/json",forHTTPHeaderField:"Content-Type")
+                  r.httpBody = try? JSONEncoder().encode(state)
+                  return r
+              }
+              func poll() {
+                  guard live, let status = snapshot?(ack) else { return }
+                  let now = ProcessInfo.processInfo.systemUptime
+                  guard now-started < 1200, now-lastOK < 12, UIApplication.shared.applicationState == .active else {
+                      onEvent?(-1,0,0)
+                      return
+                  }
+                  task = session.dataTask(with:request(status)) { [weak self] data,response,_ in
+                      let http = (response as? HTTPURLResponse)?.statusCode
+                      let reply = data.flatMap { try? JSONDecoder().decode([String:Int].self,from:$0) }
+                      DispatchQueue.main.async { [weak self] in
+                          guard let self, self.live else { return }
+                          if http == 403 || http == 400 { self.onEvent?(-1,0,0); return }
+                          if http == 200, let reply, let id = reply["id"], let op = reply["op"] {
+                              self.lastOK = ProcessInfo.processInfo.systemUptime
+                              if id > self.ack, let kind = reply["kind"], let delay = reply["delay"],
+                                 (kind == 1001 || kind == 1002), (-1...5000).contains(delay), (op == 1 || op == 2) {
+                                  self.ack = id
+                                  self.onEvent?(op,kind,delay)
+                              } else { self.onEvent?(0,0,0) }
+                          }
+                          if self.live {
+                              DispatchQueue.main.asyncAfter(deadline:.now()+1) { [weak self] in self?.poll() }
+                          }
+                      }
+                  }
+                  task?.resume()
+              }
+              func complete() { finish(6) }
+              func close() { finish(9) }
+              private func finish(_ state: Int) {
+                  guard live else { return }
+                  live = false
+                  task?.cancel()
+                  var status = snapshot?(ack) ?? Self.idle(ack)
+                  status["state"] = state
+                  session.dataTask(with:request(status)) { _,_,_ in }.resume()
+                  session.finishTasksAndInvalidate()
+                  snapshot = nil
+                  onEvent = nil
+              }
+              deinit { if live { session.invalidateAndCancel() } }
+          }
+          ''')
           PY
           python3 Tools/generate_project.py
       - name: Compile and verify folder access
@@ -475,13 +687,13 @@ jobs:
           mkdir -p build/package/Payload
           ditto "$app" build/package/Payload/TDSCarKit.app
           cd build/package
-          zip -qry ../LS6-Link-10-unsigned.ipa Payload
+          zip -qry ../LS6-Link-11-unsigned.ipa Payload
           cd ..
-          unzip -tq LS6-Link-10-unsigned.ipa
+          unzip -tq LS6-Link-11-unsigned.ipa
           shasum -a 256 *.ipa > SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: LS6-Link-10-unsigned
+          name: LS6-Link-11-unsigned
           retention-days: 7
           path: |
             build/*.ipa
