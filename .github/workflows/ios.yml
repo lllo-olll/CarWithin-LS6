@@ -34,6 +34,56 @@ jobs:
                         })'''
           assert src.count(old) == 1
           path.write_text(src.replace(old, new))
+          def change(file, old, new):
+              f = Path('App/'+file+'.swift')
+              text = f.read_text()
+              assert text.count(old)==1, old
+              f.write_text(text.replace(old,new))
+          s='AccessoryIdentityStore'
+          change(s,'let directory = try stagingDirectory()', '''return try importFolder(stagingDirectory(), cleanup: true)
+              }
+          
+              static func importFolder(_ directory: URL, cleanup: Bool = false) throws -> AccessoryIdentity {''')
+          change(s,'defer { try? FileManager.default.removeItem(at: keyURL) }','defer { if cleanup { try? FileManager.default.removeItem(at: keyURL) } }')
+          change(s,'let identity = try load()','let identity = try load()\n            if !cleanup { return identity }')
+          v='ReceiverViewController'
+          change(v,'private let statusLabel = UILabel()', '''private let statusLabel = UILabel()
+              private weak var localIdentityPicker: UIDocumentPickerViewController?
+          
+              @objc private func chooseLocalIdentity() {
+                  guard !running else { statusLabel.text = "请先停止连接再更换身份"; return }
+                  let sheet = UIAlertController(title: identity == nil ? "导入 MFi 身份" : "替换默认 MFi 身份", message: "请选择包含 certificate.p7b、leaf.cer 和 private.x963 的本地文件夹。仅使用获授权的身份。验证后将写入本机钥匙串，请保留原件。", preferredStyle: .alert)
+                  sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+                  sheet.addAction(UIAlertAction(title: "选择文件夹", style: .default) { [weak self] _ in
+                      guard let self = self, !self.running else { return }
+                      let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
+                      picker.delegate = self
+                      self.localIdentityPicker = picker
+                      self.present(picker, animated: true)
+                  })
+                  present(sheet, animated: true)
+              }''')
+          change(v,'let heroStack = UIStackView(arrangedSubviews: [titleStack, explanation, statusRow,', '''let localImport = UIButton(type: .system)
+                  localImport.configuration = .tinted()
+                  localImport.setTitle("导入或替换 MFi 身份", for: .normal)
+                  localImport.addTarget(self, action: #selector(chooseLocalIdentity), for: .touchUpInside)
+                  let heroStack = UIStackView(arrangedSubviews: [titleStack, explanation, statusRow, localImport,''')
+          anchor='func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {'
+          change(v,anchor,anchor+'''
+                  if controller === localIdentityPicker {
+                      guard !running, let folder = urls.first else { return }
+                      let scoped = folder.startAccessingSecurityScopedResource()
+                      defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
+                      do {
+                          identity = try AccessoryIdentityStore.importFolder(folder)
+                          startButton.isEnabled = true
+                          statusLabel.text = "MFi 身份已设为默认，可以开始连接"
+                      } catch {
+                          loadIdentity()
+                          statusLabel.text = identity == nil ? "导入失败，请检查三个文件和钥匙串权限后重新导入" : "导入失败，继续使用原身份。请检查文件是否完整且匹配"
+                      }
+                      return
+                  }''')
           PY
           python3 Tools/generate_project.py
       - name: Compile unsigned app
@@ -57,9 +107,10 @@ jobs:
           shasum -a 256 *.ipa > SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: CarWithin-CarLink-unsigned
+          name: CarWithin-LS6-Import-unsigned
           if-no-files-found: error
           retention-days: 7
           path: |
             build/*.ipa
             build/SHA256SUMS
+
