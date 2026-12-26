@@ -1,4 +1,4 @@
-name: CarWithin CarLink baseline
+name: LS6 Link
 on:
   workflow_dispatch:
   push:
@@ -126,6 +126,62 @@ jobs:
                               try self.requestSession(configuration, includeWiFi: includeWiFi || retryWiFi)
                               if configuration.carLinkVehiclePort != nil { self.onLog?(retryWiFi ? "[LS6] 已带热点参数重试本机控制连接" : "[LS6] 已沿用当前网络重试") }
                           }''')
+          d.update(CFBundleDisplayName='智己 LS6 车联', CFBundleName='LS6Link')
+          info.write_bytes(plistlib.dumps(d))
+          change(v,'title = "CarWithin"\n        navigationItem.largeTitleDisplayMode','title = "智己 LS6 车联"\n        navigationItem.largeTitleDisplayMode')
+          change(v,'我的 iPhone → CarWithin → IdentityImport','我的 iPhone → 智己 LS6 车联 → IdentityImport')
+          change(v,'适用于启源 A07 类车机。停车后按提示完成蓝牙配对和 Wi-Fi 连接，使用 1280×640 画面。','智己 LS6 兼容测试。停车后按提示配对。蓝牙自动交接固定为 1280×640。已加入接收端网络时，也可返回首页启动局域网直连。')
+          change(v,'SettingsSection(CWL("原厂车机（实验）"), footer: CWL("智己 LS6','SettingsSection(CWL("智己 LS6 · 蓝牙连接"), footer: CWL("智己 LS6')
+          change(v,'SettingsSection(CWL("局域网直连"), footer: CWL("使用车机热点时可以留空。共用路由器时请填写车机 IP。自动取得的网关地址仅用于尝试连接。"), [','''SettingsSection("局域网直连", footer: "使用车机热点可留空。共用路由器时填写接收端 IP。建议先用固定尺寸 1280×720、30 FPS，停止投屏后再改。", [
+                          .page("直连画面与分辨率", icon: ("rectangle.on.rectangle", .systemGreen)) { [unowned self] in self.displayPage() },''')
+          change('CarLinkDiscovery','先写请求再订阅（A07 默认）','先写请求再订阅（LS6 测试）')
+          change('CarLinkSetupViewController','A07 固定使用先请求顺序','LS6 测试版使用先请求顺序')
+          change('SettingsUI','var groups: [Group] = [] { didSet { refresh() } }','''var hideInstrumentGroups = false { didSet { refresh() } }
+              var groups: [Group] = [] { didSet { refresh() } }''')
+          change('SettingsUI','children.append(contentsOf: groups.compactMap(groupMenu))','if !hideInstrumentGroups { children.append(contentsOf: groups.compactMap(groupMenu)) }')
+          change(v,'private let folderNote = UILabel()', '''private let folderNote = UILabel()
+              private let instrumentVisibility = UISwitch()
+              @objc private func updateInstrumentVisibility() {
+                  let show = instrumentVisibility.isOn
+                  UserDefaults.standard.set(show, forKey: "ls6ShowInstruments")
+                  headUnitOutput.hideInstrumentGroups = !show
+                  if !show && (4..<HeadUnitOutput.menuOrder.count).contains(headUnitOutput.selectedSegmentIndex) {
+                      headUnitOutput.selectedSegmentIndex = HeadUnitOutput.carLinkDirect.menuIndex
+                      headUnitOutput.sendActions(for: .valueChanged)
+                  }
+                  reloadVisibleSettings()
+              }
+              private func instrumentOptionsPage() -> SettingsPageController {
+                  page("两轮车与仪表") { [unowned self] in
+                      instrumentVisibility.isEnabled = !running && !waitingForNetwork
+                      return [SettingsSection("扩展功能", footer: "打开后在当前输出中显示两轮车品牌。关闭时保留各车型配置。", [
+                          .control("显示两轮车输出", icon: ("scooter", .systemBlue), instrumentVisibility),
+                          .page(CWL("车把按键（实验）"), icon: ("gamecontroller", .systemBlue)) { [unowned self] in self.handlebarPage() },
+                          .page(CWL("电池与 BMS"), icon: ("battery.100", .systemGreen)) { [unowned self] in self.antBMS.settingsPage() }
+                      ])]
+                  }
+              }''')
+          change(v,'headUnitOutput.addTarget(self, action: #selector(headUnitOutputChanged), for: .valueChanged)', '''instrumentVisibility.isOn = defaults.bool(forKey: "ls6ShowInstruments")
+                  instrumentVisibility.addTarget(self, action: #selector(updateInstrumentVisibility), for: .valueChanged)
+                  headUnitOutput.hideInstrumentGroups = !instrumentVisibility.isOn
+                  if !instrumentVisibility.isOn && (4..<HeadUnitOutput.menuOrder.count).contains(headUnitOutput.selectedSegmentIndex) {
+                      headUnitOutput.selectedSegmentIndex = HeadUnitOutput.carLinkDirect.menuIndex
+                  }
+                  headUnitOutput.addTarget(self, action: #selector(headUnitOutputChanged), for: .valueChanged)''')
+          change(v,'guard !didShowInstrumentSuggestion, !running, !waitingForNetwork, instrumentScan == nil, instrumentPrompt == nil,','guard instrumentVisibility.isOn, !didShowInstrumentSuggestion, !running, !waitingForNetwork, instrumentScan == nil, instrumentPrompt == nil,')
+          f=Path('App/ReceiverViewController.swift')
+          x=f.read_text()
+          a=x.index('                    .page(CWL("车把按键（实验）")',x.index('fileprivate func rootSettingsPage()'))
+          b=x.index('                SettingsSection(CWL("后台与画中画")',a)
+          x=x[:a]+'''                    .page("两轮车与仪表", icon: ("scooter", .systemGray)) { [unowned self] in self.instrumentOptionsPage() }
+                          ]),
+          '''+x[b:]
+          x=x.replace('打开 App 或切换 Wi-Fi 时自动识别仪表。发现匹配的预设后，确认才会切换。','智己 LS6 测试版。选 CarLink 后进入输出设置，按连接方式配置画面。')
+          x=x.replace('if supportsNinebotVehicle {\n                connection.append','if instrumentVisibility.isOn && supportsNinebotVehicle {\n                connection.append')
+          f.write_text(x)
+          for f in Path('App/Localization').glob('*.lproj/Localizable.strings'):
+              rows=f.read_text().splitlines(True)
+              f.write_text(''.join(row for row in rows if not row.startswith(('"适用于启源 A07 类车机。','"原厂车机（实验）"'))))
           PY
           python3 Tools/generate_project.py
       - name: Compile and verify folder access
@@ -136,17 +192,18 @@ jobs:
           for key in UIFileSharingEnabled LSSupportsOpeningDocumentsInPlace; do
             test "$(plutil -extract "$key" raw -o - "$app/Info.plist")" = true
           done
+          plutil -extract CFBundleDisplayName raw -o - "$app/Info.plist" | grep -F '智己 LS6 车联'
           lipo "$app/TDSCarKit" -verify_arch arm64
           mkdir -p build/package/Payload
           ditto "$app" build/package/Payload/TDSCarKit.app
           cd build/package
-          zip -qry ../CarWithin-LS6-Folder5-unsigned.ipa Payload
+          zip -qry ../LS6-Link-6-unsigned.ipa Payload
           cd ..
-          unzip -tq CarWithin-LS6-Folder5-unsigned.ipa
+          unzip -tq LS6-Link-6-unsigned.ipa
           shasum -a 256 *.ipa > SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: CarWithin-LS6-Folder5-unsigned
+          name: LS6-Link-6-unsigned
           retention-days: 7
           path: |
             build/*.ipa
