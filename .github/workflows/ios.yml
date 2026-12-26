@@ -183,20 +183,20 @@ jobs:
               rows=f.read_text().splitlines(True)
               f.write_text(''.join(row for row in rows if not row.startswith(('"适用于启源 A07 类车机。','"原厂车机（实验）"'))))
           setup = 'CarLinkSetupViewController'
-          change(setup,'LS6 测试版使用先请求顺序；本页保留热点请求与直连试验供单独测试','LS6 V8，实际蓝牙顺序见本轮 GATT 日志')
+          change(setup,'LS6 测试版使用先请求顺序；本页保留热点请求与直连试验供单独测试','LS6 V9，实际蓝牙顺序见本轮 GATT 日志')
           change(setup,'if let root, CarLinkPairingStore.hasStoredPeer(root: root, vehicleID: device.id) {','if !UserDefaults.standard.bool(forKey: "ls6AskPin"), let root, CarLinkPairingStore.hasStoredPeer(root: root, vehicleID: device.id) {')
           change(setup,'输入车机 CarLink 页面当前显示的六位数字，再开始连接。连接码仅用于本轮，不会保存。','车机已有六位码时可提前输入。车机还没显示码，请点「稍后输入」。此窗口不会让车机生成新码。')
-          change('CarLinkDiscovery','先订阅再写请求（内部排查）','先订阅再写请求（LS6 V8）')
+          change('CarLinkDiscovery','先订阅再写请求（内部排查）','先订阅再写请求（LS6 V9）')
           change('CarLinkDiscovery','finish("车机回复订阅失败，停止本次网络引导")','finish("蓝牙回复订阅失败，尚未取得车机网络参数。请切换编号模式后重试。")')
           change(setup,'private let requestControl = UISegmentedControl(items: ["热点请求", "直连试验"])','''private let requestControl = UISegmentedControl(items: ["1", "2", "3", "4", "5", "6"])
-              private let modeLabels = ["先订阅 · 热点", "先订阅 · 直连", "先请求 · 热点（原版）", "先请求 · 直连", "延迟订阅 · 热点", "延迟订阅 · 直连"]
+              private let modeLabels = ["先订阅 · 热点", "先订阅 · 直连", "先请求 · 热点（原版）", "先请求 · 直连", "配置实验 · 热点", "配置实验 · 直连"]
               private func applyLS6Mode() {
                   let index = max(0, min(5, requestControl.selectedSegmentIndex))
                   discovery.requestKind = index % 2 == 0 ? 1002 : 1001
-                  discovery.requestBeforeSubscription = index == 2 || index == 3
+                  discovery.requestBeforeSubscription = index >= 2
                   discovery.ls6Wait = index >= 4
                   UserDefaults.standard.set(index, forKey: "ls6ModeIndex")
-                  discovery.recordNetworkStep("[LS6 V8] 模式" + String(index + 1) + " · " + modeLabels[index])
+                  discovery.recordNetworkStep("[LS6 V9] 模式" + String(index + 1) + " · " + modeLabels[index])
               }
               ''')
           change(setup,'requestControl.selectedSegmentIndex = 0','requestControl.selectedSegmentIndex = min(5, max(0, UserDefaults.standard.integer(forKey: "ls6ModeIndex")))')
@@ -210,19 +210,57 @@ jobs:
                           cell.accessoryView = requestControl''')
           change('CarLinkDiscovery','var requestBeforeSubscription = true','''var requestBeforeSubscription = true
               var ls6Wait = false
-              private var ls6Round = UUID()''')
+                        private var ls6Round = UUID()
+              private struct LS6Plan: Codable {
+                  var subscribeMs = -1
+                  var keepWaitingOnError10 = true
+                  var timeoutSeconds = 30
+              }
+              private var ls6Plan = LS6Plan()
+              private func loadLS6Plan() {
+                  ls6Plan = LS6Plan()
+                  do {
+                      let dir = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+                      let url = dir.appendingPathComponent("LS6.json")
+                      if !FileManager.default.fileExists(atPath: url.path) {
+                          let encoder = JSONEncoder()
+                          encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                          try encoder.encode(ls6Plan).write(to: url, options: .withoutOverwriting)
+                      }
+                      let data = try Data(contentsOf: url)
+                      let plan = try JSONDecoder().decode(LS6Plan.self, from: data)
+                      guard (-1...5000).contains(plan.subscribeMs), (10...60).contains(plan.timeoutSeconds) else {
+                          record("LS6.json 参数越界，使用默认值")
+                          return
+                      }
+                      ls6Plan = plan
+                  } catch { record("LS6.json 读写失败，使用默认值") }
+              }''')
           change('CarLinkDiscovery','delivery = CarLinkBootstrapGate(allowsReplyEvidence: requestBeforeSubscription)','''ls6Round = UUID()
+                  loadLS6Plan()
                   delivery = CarLinkBootstrapGate(allowsReplyEvidence: requestBeforeSubscription)''')
-          change('CarLinkDiscovery','                subscribeToReply(peripheral, characteristic: reply)','''                if ls6Wait {
+          change('CarLinkDiscovery','Self.inspectionSeconds : Self.bootstrapSeconds','Self.inspectionSeconds : (ls6Wait ? Double(ls6Plan.timeoutSeconds) : Self.bootstrapSeconds)')
+          change('CarLinkDiscovery','                subscribeToReply(peripheral, characteristic: reply)',r'''                if ls6Wait {
                               let round = ls6Round
-                              record("[LS6 V8] 等待 800 ms 后订阅")
-                              DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                              let ms = ls6Plan.subscribeMs
+                              record("[LS6 V9] subscribeMs=\(ms), keepWaitingOnError10=\(ls6Plan.keepWaitingOnError10), timeoutSeconds=\(ls6Plan.timeoutSeconds)")
+                              if ms < 0 { record("本轮不订阅，等待有效回复"); return }
+                              if ms == 0 { subscribeToReply(peripheral, characteristic: reply); return }
+                              DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(ms)) { [weak self] in
                                   guard let self = self, self.ls6Round == round, !self.disconnecting,
                                         self.operation == .bootstrap, self.selected?.identifier == peripheral.identifier,
-                                        self.replyCharacteristic === reply, self.pendingRequest != nil else { return }
+                                        self.replyCharacteristic === reply, self.awaitingBootstrap,
+                                        !self.holdingNetwork, !self.delivery.hasCompleteReply else { return }
                                   self.subscribeToReply(peripheral, characteristic: reply)
                               }
                           } else { subscribeToReply(peripheral, characteristic: reply) }''')
+          change('CarLinkDiscovery','guard error == nil, characteristic.isNotifying else {','''if requestBeforeSubscription, awaitingBootstrap, ls6Plan.keepWaitingOnError10,
+                     let e = error as NSError?, e.domain == "CBATTErrorDomain", e.code == 10 {
+                      subscriptionExpiresAt = 0
+                      record("[LS6 V9] 订阅错误 10，继续等待有效回复，不重发")
+                      return
+                  }
+                  guard error == nil, characteristic.isNotifying else {''')
           change(v,'private let folderNote = UILabel()', '''private let folderNote = UILabel()
               private lazy var ls6PinSwitch: UISwitch = {
                   let toggle = UISwitch()
@@ -233,7 +271,7 @@ jobs:
                   }, for: .valueChanged)
                   return toggle
               }()''')
-          change(v,'SettingsSection("局域网直连", footer: "使用车机热点可留空。','''SettingsSection("LS6 V8 · 连接模式", footer: "在蓝牙搜索页顶部选择 1–6，自动记住最后选择。1/2 先订阅，3/4 先请求，5/6 延迟订阅。单数热点，双数直连。此开关仅控制手机输入框，车机未出码时点稍后输入。", [
+          change(v,'SettingsSection("局域网直连", footer: "使用车机热点可留空。','''SettingsSection("LS6 V9 · 连接模式", footer: "在蓝牙搜索页顶部选择 1–6，自动记住最后选择。1/2 先订阅，3/4 先请求，5/6 先写后按文件 LS6.json 测试，首次连接自动创建。subscribeMs 为 -1 不订阅，0 立即订阅，1–5000 延迟毫秒。单数热点，双数直连。此开关仅控制手机输入框，车机未出码时点稍后输入。", [
                           .control("已有记录也询问连接码", icon: ("number", .systemBlue), ls6PinSwitch)
                       ]),
                       SettingsSection("局域网直连", footer: "使用车机热点可留空。''')
@@ -252,13 +290,13 @@ jobs:
           mkdir -p build/package/Payload
           ditto "$app" build/package/Payload/TDSCarKit.app
           cd build/package
-          zip -qry ../LS6-Link-8-unsigned.ipa Payload
+          zip -qry ../LS6-Link-9-unsigned.ipa Payload
           cd ..
-          unzip -tq LS6-Link-8-unsigned.ipa
+          unzip -tq LS6-Link-9-unsigned.ipa
           shasum -a 256 *.ipa > SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: LS6-Link-8-unsigned
+          name: LS6-Link-9-unsigned
           retention-days: 7
           path: |
             build/*.ipa
